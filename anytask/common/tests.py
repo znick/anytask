@@ -1,8 +1,11 @@
 # coding: utf-8
 from datetime import timedelta
 
+from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
+from mock import PropertyMock, patch
+from storages.backends.s3boto3 import S3Boto3Storage
 
 from common.s3_rollout import effective_t1, effective_t2, ready_to_delete_local, should_serve_from_s3
 from storage import S3OverlayStorage
@@ -68,3 +71,24 @@ class S3RolloutTest(SimpleTestCase):
         s3_name = S3OverlayStorage.append_s3_prefix(name)
         self.assertFalse(S3OverlayStorage.is_s3_stored(name))
         self.assertTrue(S3OverlayStorage.is_s3_stored(s3_name))
+
+
+class S3OverlayStorageAclTest(SimpleTestCase):
+    """AWS_DEFAULT_ACL=None must not send x-amz-acl: bucket-scoped
+    DigitalOcean Spaces keys reject every request that carries one."""
+
+    def _upload_extra_args(self):
+        name = S3OverlayStorage.append_s3_prefix('files/abc/x.py')
+        with patch.object(S3Boto3Storage, 'bucket', new_callable=PropertyMock) as bucket:
+            S3OverlayStorage().save(name, ContentFile(b'data'))
+        upload = bucket.return_value.Object.return_value.upload_fileobj
+        self.assertEqual(upload.call_count, 1)
+        return upload.call_args[1]['ExtraArgs']
+
+    def test_no_acl_when_default_acl_is_none(self):
+        with override_settings(AWS_DEFAULT_ACL=None):
+            self.assertNotIn('ACL', self._upload_extra_args())
+
+    def test_acl_sent_when_default_acl_is_set(self):
+        with override_settings(AWS_DEFAULT_ACL='public-read'):
+            self.assertEqual(self._upload_extra_args().get('ACL'), 'public-read')

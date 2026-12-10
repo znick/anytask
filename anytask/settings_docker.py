@@ -129,9 +129,15 @@ LANGUAGES = (('ru', u'Русский'),
 
 AWS_ACCESS_KEY_ID = os.environ.get('AWS_ACCESS_KEY_ID')
 AWS_SECRET_ACCESS_KEY = os.environ.get('AWS_SECRET_ACCESS_KEY')
-AWS_S3_ENDPOINT_URL = 'https://storage.yandexcloud.net/'
+AWS_S3_ENDPOINT_URL = os.environ.get('AWS_S3_ENDPOINT_URL', 'https://storage.yandexcloud.net/')
 AWS_STORAGE_BUCKET_NAME = os.environ.get('AWS_STORAGE_BUCKET_NAME', 'anytask')
-AWS_DEFAULT_ACL = 'public-read'  # As when served by Django & FileSystemStorage
+# As when served by Django & FileSystemStorage. AWS_DEFAULT_ACL="" sends no x-amz-acl at all
+# (bucket-scoped DO Spaces keys reject any request carrying one).
+AWS_DEFAULT_ACL = os.environ.get('AWS_DEFAULT_ACL', 'public-read') or None
+# Unset (None) keeps boto3's defaults; e.g. AWS_S3_SIGNATURE_VERSION=s3v4 and
+# AWS_S3_REGION_NAME=ams3 switch presigned URLs from SigV2 to SigV4 without a rebuild.
+AWS_S3_REGION_NAME = os.environ.get('AWS_S3_REGION_NAME') or None
+AWS_S3_SIGNATURE_VERSION = os.environ.get('AWS_S3_SIGNATURE_VERSION') or None
 AWS_S3_USE_SSL = True
 AWS_QUERYSTRING_AUTH = False
 
