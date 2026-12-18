@@ -89,7 +89,7 @@ class ContestServerMock(threading.Thread):
                             'status': "",
                             'verdict': "failed",
                         },
-                        'compileLog': "compileLog",
+                        'compileLog': "/bin/sh ./buildit.sh\n",
                         'tests': [
                             {
                                 'usedTime': 1,
@@ -100,6 +100,28 @@ class ContestServerMock(threading.Thread):
                                 'error': "error",
                                 'message': "message",
                                 'testNumber': 4,
+                            },
+                        ],
+                    }
+                }
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(reply).encode('utf8'))
+                return
+
+            if self.path == "/anytask/results?runId=6&contestId=0":
+                # nothing printed by the compiler: no compileLog at all
+                reply = {
+                    'result': {
+                        'submission': {
+                            'status': "wrong",
+                            'verdict': "wrong-answer",
+                        },
+                        'tests': [
+                            {
+                                'usedTime': 1,
+                                'usedMemory': 2000000,
+                                'testNumber': 2,
                             },
                         ],
                     }
@@ -304,6 +326,28 @@ class AnyContestTest(TestCase):
         self.assertIn("answer", comment)
         self.assertIn("error", comment)
         self.assertIn("message", comment)
+        self.assertIn("/bin/sh ./buildit.sh", comment)
+        self.assertEqual(contest_submition.compile_log, "/bin/sh ./buildit.sh\n")
+
+    def test_check_submission_without_compile_log(self):
+        contest_submition = ContestSubmission()
+        contest_submition.issue = self.issue
+        contest_submition.author = self.student
+        contest_submition.run_id = "6"
+
+        event_create_file = Event.objects.create(issue=self.issue, field=IssueField.objects.get(name='file'))
+        f = File.objects.create(file=SimpleUploadedFile('test_fail_rb.py', b'print "_failed_"'),
+                                event=event_create_file)
+        contest_submition.file = f
+
+        contest_submition.save()
+
+        comment = contest_submition.check_submission()
+        self.assertTrue(contest_submition.got_verdict)
+        self.assertEqual(contest_submition.verdict, "wrong-answer")
+        self.assertEqual(contest_submition.compile_log, "")
+        self.assertIn(u'<p>{0}: wrong-answer</p>'.format(_(u'verdikt_jakontest')), comment)
+        self.assertIn("1ms/1.91Mb", comment)
 
     @skip("Bad error handling on this case")
     def test_check_submission_bad_answer(self):
