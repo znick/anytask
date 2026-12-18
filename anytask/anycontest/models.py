@@ -217,10 +217,13 @@ class ContestSubmission(models.Model):
                           escape(u'\n'.join(contest_messages)) + \
                           u'</pre>'
             else:
-                self.compile_log = results_req_json['result']['compileLog'][18:]
+                # Since ~March 2025 Contest sends the compiler output as is (it used to wrap it in
+                # "stdout:\n...\n\nstderr:\n...") and leaves the field out when it's empty
+                compile_log = results_req_json['result'].get('compileLog') or ''
+                self.compile_log = compile_log
                 comment = u'<p>{0}: '.format(_(u'verdikt_jakontest')) \
                           + results_req_json['result']['submission']['verdict'] + '</p><pre>' \
-                          + escape(results_req_json['result']['compileLog'][18:]) + '</pre>'
+                          + escape(compile_log) + '</pre>'
                 if results_req_json['result']['tests']:
                     test = results_req_json['result']['tests'][-1]
                     self.used_time = test['usedTime']
