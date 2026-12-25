@@ -12,6 +12,13 @@
     {% include "courses/course_js.html" %}
 {% endblock scripts %}
 
+<script>
+    var task_descriptions = {
+        {% for task in tasks_unique %}{{ task.id }}: '{{ task|get_description:LANGUAGE_CODE|safe|escapejs }}',
+        {% endfor %}
+    };
+</script>
+
 {% for group,student_information in group_information.items %}
     <div class="card card-block {% if group_gradebook %}group-table{% endif %}" for="#table_results_{{ group.id }}">
         <div class="row">
@@ -49,7 +56,7 @@
                         {% if not task.is_hidden or user_is_teacher %}
                             <th align="center" class="{% if task.type == task.TYPE_SIMPLE and user_is_teacher %}dom-live-number{% else %}dom-number{% endif %} word-wrap">
                                 <a class="{% if task.is_hidden %}hidden-task-title{% endif %}" href="javascript:get_task_modal({{task.id}}, '{{task|get_title:LANGUAGE_CODE|safe|escapejs}}',
-                    '{{task|get_description:LANGUAGE_CODE|safe|escapejs}}',
+                    task_descriptions[{{ task.id }}],
                      {% if task.deadline_time %} '{% localtime on %}{{task.deadline_time|date:'d-m-Y H:i'}}{% endlocaltime %}' {% else %}''{% endif %})" data-toggle="popover-short-title" data-trigger="hover" data-placement="bottom" data-content="{% get_text_from_json task 'get_title' LANGUAGE_CODE %} ">
                                     {% if task.short_title %}{{ task.short_title }}{% else %}{% get_text_from_json task 'get_title' LANGUAGE_CODE %}{% endif %}
                                 </a>

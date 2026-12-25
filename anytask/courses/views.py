@@ -470,6 +470,7 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
         'course_mark_system_vals': list(course.mark_system.marks.all()) if course.mark_system else None,
         'group_information': group_x_student_information,
         'group_tasks': group_x_task_list,
+        'tasks_unique': list({x.id: x for tasks in group_x_task_list.values() for x in tasks}.values()),
         'tasks_group_info': get_tasks_group_info(group_x_task_list, seminar) if user_is_teacher else {},
         'group_x_max_score': group_x_max_score,
         'default_teacher': default_teacher,
