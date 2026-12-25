@@ -187,9 +187,7 @@ class Issue(models.Model):
         return self.status_field.tag == IssueStatus.STATUS_VERIFICATION
 
     def score(self):
-        field = IssueField.objects.get(id=8)
-
-        mark = self.get_field_value(field)
+        mark = self.mark
         if mark:
             mark = normalize_decimal(mark)
         else:
