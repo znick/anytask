@@ -346,6 +346,30 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
 
     if group:
         groups = [group]
+    groups = list(groups)
+
+    user_is_teacher = course.user_is_teacher(user)
+    can_see_all_transcripts = user_is_teacher or course.full_transcript
+    default_course_mark, student_x_course_mark = get_course_marks(course)
+
+    default_teachers = {
+        x.group_id: x.teacher
+        for x in DefaultTeacher.objects.filter(course=course, group__in=groups).select_related('teacher')
+    }
+
+    # One Task object per task for all groups: task_text can be hundreds of KB
+    tasks_by_id = {
+        x.id: x for x in Task.objects
+        .filter(course=course, parent_task=seminar)
+        .exclude(type=Task.TYPE_MATERIAL)
+        .prefetch_related('groups', 'children__groups')
+    }
+    group_id_x_task_ids = defaultdict(list)
+    for group_id, task_id in TaskGroupRelations.objects \
+            .filter(task__in=list(tasks_by_id), group__in=groups, deleted=False) \
+            .order_by('position', 'id') \
+            .values_list('group_id', 'task_id'):
+        group_id_x_task_ids[group_id].append(task_id)
 
     group_x_student_x_task_takens = OrderedDict()
     group_x_task_list = {}
@@ -359,18 +383,12 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
     for group in groups:
         student_x_task_x_task_takens = {}
 
-        tasks_for_groups = TaskGroupRelations.objects \
-            .filter(task__course=course, group=group, deleted=False, task__parent_task=seminar) \
-            .exclude(task__type=Task.TYPE_MATERIAL) \
-            .distinct() \
-            .order_by('position') \
-            .prefetch_related('task__groups') \
-            .select_related('task')
+        tasks_for_group = [tasks_by_id[x] for x in group_id_x_task_ids[group.id]]
 
         if show_hidden_tasks:
-            group_x_task_list[group] = [x.task for x in tasks_for_groups]
+            group_x_task_list[group] = tasks_for_group
         else:
-            group_x_task_list[group] = [x.task for x in tasks_for_groups if not x.task.is_hidden]
+            group_x_task_list[group] = [x for x in tasks_for_group if not x.is_hidden]
 
         group_x_max_score.setdefault(group, 0)
 
@@ -385,22 +403,20 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
                 task.task_text = ''
 
         issues_students_in_group = Issue.objects \
-            .filter(task__in=group_x_task_list[group], student__group__in=[group]) \
-            .order_by('student') \
-            .select_related("task") \
-            .prefetch_related('task__groups', 'task')
+            .filter(task__in=group_x_task_list[group], student__group=group) \
+            .order_by('student_id', 'id') \
+            .select_related('status_field') \
+            .only('mark', 'student_id', 'task_id', 'status_field')
 
         issues_x_student = defaultdict(list)
-        for issue in issues_students_in_group.all():
-            student_id = issue.student.id
-            issues_x_student[student_id].append(issue)
+        for issue in issues_students_in_group:
+            issue.task = tasks_by_id[issue.task_id]
+            issues_x_student[issue.student_id].append(issue)
 
-        students = group.students.filter(is_active=True)
-        not_active_students = UserProfile.objects.filter(
-            Q(user__in=group.students.filter(is_active=True))
-            & (Q(user_status__tag='not_active') | Q(user_status__tag='academic'))
+        students = list(
+            group.students.filter(is_active=True).select_related('profile').prefetch_related('profile__user_status')
         )
-        academ_students += [x.user for x in not_active_students]
+        academ_students += [x for x in students if hasattr(x, 'profile') and not x.profile.is_active()]
         if not show_academ_users:
             students = set(students) - set(academ_students)
 
@@ -414,7 +430,7 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
             task_x_task_taken = {}
             student_summ_scores = 0
             for task_taken in student_task_takens:
-                task_x_task_taken[task_taken.task.id] = task_taken
+                task_x_task_taken[task_taken.task_id] = task_taken
                 if not task_taken.task.is_hidden:
                     if task_taken.task.type == Task.TYPE_SEMINAR or \
                             task_taken.task.score_after_deadline or \
@@ -422,14 +438,12 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
                                  and task_taken.is_status_accepted_after_deadline()):
                         student_summ_scores += task_taken.mark
 
-            student_x_task_x_task_takens[student] = (task_x_task_taken, student_summ_scores)
+            # Same precision as in the page js, hides float noise like 77.98499999999999
+            student_x_task_x_task_takens[student] = (task_x_task_taken, round(student_summ_scores, 5))
 
         group_x_student_x_task_takens[group] = student_x_task_x_task_takens
 
-        try:
-            default_teacher[group] = DefaultTeacher.objects.get(course=course, group=group).teacher
-        except DefaultTeacher.DoesNotExist:
-            default_teacher[group] = None
+        default_teacher[group] = default_teachers.get(group.id)
 
     group_x_student_information = OrderedDict()
     for group, student_x_task_x_task_takens in group_x_student_x_task_takens.items():
@@ -439,10 +453,10 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
                               key=lambda x: u"{0} {1}".format(x.last_name, x.first_name)):
             if user == student:
                 user_is_attended = True
-            elif not course.user_can_see_transcript(user, student):
+            elif not can_see_all_transcripts:
                 continue
 
-            mark_id, course_mark, course_mark_int = get_course_mark(course, student)
+            mark_id, course_mark, course_mark_int = student_x_course_mark.get(student.id, default_course_mark)
 
             group_x_student_information[group].append((student,
                                                        student_x_task_x_task_takens[student][0],
@@ -453,16 +467,17 @@ def tasklist_shad_cpp(request, course, seminar=None, group=None):
 
     context = {
         'course': course,
-        'course_mark_system_vals': course.mark_system.marks.all() if course.mark_system else None,
+        'course_mark_system_vals': list(course.mark_system.marks.all()) if course.mark_system else None,
         'group_information': group_x_student_information,
         'group_tasks': group_x_task_list,
+        'tasks_group_info': get_tasks_group_info(group_x_task_list, seminar) if user_is_teacher else {},
         'group_x_max_score': group_x_max_score,
         'default_teacher': default_teacher,
 
         'user': user,
         'user_is_attended': user_is_attended,
         'user_is_attended_special_course': user_is_attended_special_course,
-        'user_is_teacher': course.user_is_teacher(user),
+        'user_is_teacher': user_is_teacher,
 
         'seminar': seminar,
         'visible_queue': course.user_can_see_queue(user),
@@ -481,25 +496,61 @@ def get_tasklist_context(request, course):
     return tasklist_shad_cpp(request, course)
 
 
-def get_course_mark(course, student):
-    mark_id = -1
-    course_mark = '--'
-    course_mark_int = -1
-    course_marks = course.mark_system
+def get_course_marks(course):
+    """Returns (default, {student_id: value}), each value is (mark_id, course_mark, course_mark_int)"""
+    default = (-1, '--', -1)
+    student_x_mark = {}
 
-    if course_marks and course_marks.marks:
-        if course_marks.marks.all()[0].name_int != -1:
-            course_mark_int = -10
-        try:
-            student_course_mark = StudentCourseMark.objects.get(course=course, student=student)
-            if student_course_mark.mark:
-                mark_id = student_course_mark.mark.id
-                course_mark = str(student_course_mark)
-                course_mark_int = student_course_mark.mark.name_int
-        except StudentCourseMark.DoesNotExist:
-            pass
+    if course.mark_system:
+        first_mark = course.mark_system.marks.first()
+        if first_mark and first_mark.name_int != -1:
+            default = (-1, '--', -10)
 
-    return mark_id, course_mark, course_mark_int
+        for x in StudentCourseMark.objects.filter(course=course, mark__isnull=False).select_related('mark'):
+            student_x_mark[x.student_id] = (x.mark_id, str(x.mark), x.mark.name_int)
+
+    return default, student_x_mark
+
+
+def get_tasks_group_info(group_x_task_list, seminar=None):
+    """{task_id: data attributes for the "edit table" dialog}, needs groups, children__groups prefetched"""
+    tasks = {task.id: task for task_list in group_x_task_list.values() for task in task_list}
+    task_ids = set(tasks)
+    group_ids = set()
+    for task in tasks.values():
+        group_ids.update(x.id for x in task.groups.all())
+        if task.type == Task.TYPE_SEMINAR:
+            task_ids.update(x.id for x in task.children.all())
+
+    # Pairs (task, group) where at least one student of the group has an issue
+    has_issues = set(
+        Issue.objects.filter(task__in=task_ids, student__group__in=group_ids)
+        .order_by().values_list('task_id', 'student__group').distinct()
+    )
+
+    parent_groups = set(seminar.groups.all()) if seminar else None
+    result = {}
+    for task in tasks.values():
+        task_groups, disabled_groups, empty_children_groups = [], [], []
+
+        for group in sorted(task.groups.all(), key=lambda x: x.id):
+            if parent_groups is not None and group not in parent_groups:
+                continue
+            task_groups.append(group.id)
+            if task.type == Task.TYPE_SEMINAR:
+                children = task.children.all()
+                if any((child.id, group.id) in has_issues for child in children):
+                    disabled_groups.append(group.id)
+                if any((child.id, group.id) not in has_issues and group in child.groups.all() for child in children):
+                    empty_children_groups.append(group.id)
+            elif (task.id, group.id) in has_issues:
+                disabled_groups.append(group.id)
+
+        result[task.id] = " data-task_groups = '{0}'" \
+                          " data-task_disabled_groups = '{1}'" \
+                          " data-task_empty_children_groups = '{2}'" \
+            .format(task_groups, disabled_groups, empty_children_groups)
+    return result
 
 
 def courses_list(request, year=None):

@@ -112,12 +112,12 @@
                                                     </form>
                                                 {% endif %}
                                             {% elif task.type == task.TYPE_SEMINAR %}
-                                                {% if task.children.count != 0 %} <a  href="{{ course.get_absolute_url }}/gradebook/seminar/{{task.id}}"> {% endif %}
+                                                {% if task.children.all %} <a  href="{{ course.get_absolute_url }}/gradebook/seminar/{{task.id}}"> {% endif %}
                                             <span class="label
                                                   {{ task_x_task_takens|have_issue:task }}" style="background-color: {{ task_x_task_takens|label_color:task }};">
                                                   {{ task_x_task_takens|score:task }}
                                                 </span>
-                                            {% if task.children.count != 0 %}</a>{% endif %}
+                                            {% if task.children.all %}</a>{% endif %}
                                             {% endif %}
                                         {% else %}
                                             {% if task.is_hidden %}
@@ -200,7 +200,7 @@
                                 {% for task in tasks %}
                                     <li class="ui-state-default" name="task_sort_{{ task.id }}" value="{{ task.id }}">
                                         <span>{% get_text_from_json task 'get_title' LANGUAGE_CODE %}</span>
-                                    {% with task_info=task|group_info%}
+                                    {% with task_info=tasks_group_info|key:task.id %}
                                         <a class="task-delete pull-xs-right" data-name="task_delete_{{ task.id }}" {% autoescape off %}{{ task_info }}{% endautoescape %} tabindex="0" data-toggle="popover" type="button">
                                             <i class="fa fa-trash-o" aria-hidden="true"></i>
                                         </a>
